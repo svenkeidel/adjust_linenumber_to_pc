@@ -44,7 +44,9 @@ public class Main {
 		Path output = input;
 		if (args.length > 1) {
 			output = Paths.get(args[1]);
-			Files.createDirectory(output.getParent());
+			if (output.toAbsolutePath().getParent() != null) {
+				Files.createDirectories(output.toAbsolutePath().getParent());
+			}
 		}
 
 		if (input.getFileName().toString().toLowerCase().endsWith(".class")) {
@@ -99,6 +101,7 @@ public class Main {
 			FileUtils.moveFile(tmp.toFile(), output.toFile());
 		} else if(input.getFileName().toString().toLowerCase().endsWith("modules")) {
 
+			boolean failed = false;
 			Path tmpDir = Files.createTempDirectory("adjustlinenumbers");
 			Path tmpModulesFile = tmpDir.getParent().resolve("adjustlinenumbers_output_" + System.nanoTime());
 
@@ -150,15 +153,14 @@ public class Main {
 								byte[] processedBytes = null;
 
 								// Intercept and instrument directly in-memory
-								if(jrtPath.toString().contains("/runtimelink/")) {
-									return;
-								} else if (fileName.equals("module-info.class")) {
-									processedBytes = originalBytes;
-								} else if (fileName.endsWith(".class")) {
+								if (fileName.endsWith(".class") && !fileName.equals("module-info.class")) {
 									// Wrap your instrumenter to handle byte inputs/outputs cleanly
 									java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
 									instrument(new ByteArrayInputStream(originalBytes), baos);
 									processedBytes = baos.toByteArray();
+								} else {
+									// module-info.class and resources that are not class files are copied unchanged
+									processedBytes = originalBytes;
 								}
 
 								// Wrap into an official ResourcePoolEntry and register it to the pool manager
@@ -185,7 +187,9 @@ public class Main {
 					 DataOutputStream dataOutputStream = new DataOutputStream(bos)) {
 
 					methodGenerateJImage.setAccessible(true);
-					methodGenerateJImage.invoke(null, poolMgr, basicImgWriter, imagePluginStack, dataOutputStream, true);
+					// false: do not generate the files of a linkable runtime (JEP 493) anew; the image already
+					// contains them (jdk.jlink/jdk/tools/jlink/internal/runtimelink/*), they were copied above
+					methodGenerateJImage.invoke(null, poolMgr, basicImgWriter, imagePluginStack, dataOutputStream, false);
 				}
 
 //				Class<?> classResourcePool = Class.forName("jdk.tools.jlink.plugin.ResourcePool");
@@ -308,14 +312,19 @@ public class Main {
 			}  catch (Exception e) {
 				System.err.println("Error reading jrt image");
 				e.printStackTrace();
+				failed = true;
 			} finally {
 				FileUtils.deleteDirectory(tmpDir.toFile());
 				Files.deleteIfExists(tmpModulesFile);
+			}
+			if (failed) {
+				System.exit(2);
 			}
 
 
 		} else {
 			System.err.println("Unrecognized input file. Must be classfile, jar, or jrt image.");
+			System.exit(1);
 		}
 
 	}
